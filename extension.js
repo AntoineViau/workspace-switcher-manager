@@ -250,6 +250,13 @@ const WorkspaceSwitcherPopupCustom = {
 
         this._popupMode = opt.get('popupMode');
         this._popupDisabled = !opt.get('popupVisibility');
+
+        // Always initialize signal arrays and connect destroy handler
+        // to prevent memory leaks even when popup is disabled
+        this._workspaceManagerSignals = [];
+
+        this.connect('destroy', this._onDestroy.bind(this));
+
         // if popup disabled don't allocate more resources
         if (this._popupDisabled)
             return;
@@ -308,13 +315,10 @@ const WorkspaceSwitcherPopupCustom = {
         this._widget.hide();
 
         let workspaceManager = global.workspace_manager;
-        this._workspaceManagerSignals = [];
         this._workspaceManagerSignals.push(workspaceManager.connect('workspace-added',
             this._redisplay.bind(this)));
         this._workspaceManagerSignals.push(workspaceManager.connect('workspace-removed',
             this._redisplay.bind(this)));
-
-        this.connect('destroy', this._onDestroy.bind(this));
 
         this._list.set_style('margin: 0;');
         this._redisplay();
@@ -406,7 +410,11 @@ const WorkspaceSwitcherPopupCustom = {
             opacity: 0.0,
             duration: this._fadeOutTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this.destroy(),
+            onComplete: () => {
+                // Check if already destroyed to prevent "already disposed" errors
+                if (!this._destroyed)
+                    this.destroy();
+            },
         });
 
         this._timeoutId = 0;
@@ -414,6 +422,11 @@ const WorkspaceSwitcherPopupCustom = {
     },
 
     _onDestroy() {
+        // Prevent double cleanup
+        if (this._destroyed)
+            return;
+        this._destroyed = true;
+
         if (this._timeoutId)
             GLib.source_remove(this._timeoutId);
         this._timeoutId = 0;
@@ -424,8 +437,17 @@ const WorkspaceSwitcherPopupCustom = {
 
         this._workspaceManagerSignals = [];
         this._wsNamesSettings = null;
-        this._widget.destroy();
-        this._widget = null;
+
+        // Stop any running animations to prevent orphaned callbacks
+        if (this._container) {
+            this._container.remove_all_transitions();
+            this._container = null;
+        }
+
+        if (this._widget) {
+            this._widget.destroy();
+            this._widget = null;
+        }
 
         if (Meta.enable_unredirect_for_display)
             Meta.enable_unredirect_for_display(global.display);
@@ -837,6 +859,13 @@ class WorkspaceSwitcherPopupList extends St.Widget {
 const WorkspaceSwitcherPopupDefault = {
     after__init() {
         this._popupDisabled = !opt.get('popupVisibility');
+
+        // Track destruction state to prevent "already disposed" errors
+        this._wsm_destroyed = false;
+        this.connect('destroy', () => {
+            this._wsm_destroyed = true;
+        });
+
         // if popup disabled don't allocate more resources
         if (this._popupDisabled)
             return;
@@ -916,7 +945,11 @@ const WorkspaceSwitcherPopupDefault = {
             opacity: 0,
             duration: this._fadeOutTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this.destroy(),
+            onComplete: () => {
+                // Check if already destroyed to prevent "already disposed" errors
+                if (!this._wsm_destroyed)
+                    this.destroy();
+            },
         });
 
         this._timeoutId = 0;
